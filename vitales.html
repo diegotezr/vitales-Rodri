@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Vitales Rodrigo</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    html,body { height:100%; background:#0d1117; }
+    #root { height:100%; }
+    @keyframes slideUp {
+      from { transform:translateY(100%); opacity:0; }
+      to   { transform:translateY(0);    opacity:1; }
+    }
+    @keyframes fadeFlash {
+      0%   { opacity:0; transform:scale(0.85); }
+      35%  { opacity:1; transform:scale(1.05); }
+      100% { opacity:0; transform:scale(1); }
+    }
+    @keyframes pulse {
+      0%,100% { transform:scale(1); }
+      50%     { transform:scale(1.08); }
+    }
+    .btn-press:active { transform:scale(0.95) !important; }
+    .chip:active      { transform:scale(0.92) !important; }
+    ::-webkit-scrollbar { width:4px; }
+    ::-webkit-scrollbar-thumb { background:rgba(255,255,255,.15); border-radius:4px; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; }
+    input[type=number] { -moz-appearance:textfield; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useCallback } = React;
+
+/* ─── Configuración de signos vitales ─── */
+const SIGNOS = {
+  presion: {
+    id: "presion",
+    label: "Presión Arterial",
+    icon: "🫀",
+    color: "#f43f5e",
+    colorRgb: "244,63,94",
+    bg: "linear-gradient(135deg,#f43f5e 0%,#e11d48 60%,#be123c 100%)",
+    shadow: "0 8px 32px rgba(244,63,94,.45)",
+    campos: [
+      { key:"sistolica",  label:"Sistólica (alta)",  unit:"mmHg", min:60,  max:250, step:1,  sugeridos:[100,110,120,130,140,150,160] },
+      { key:"diastolica", label:"Diastólica (baja)", unit:"mmHg", min:40,  max:150, step:1,  sugeridos:[60,65,70,75,80,85,90,100]   },
+    ],
+    referencia: v => {
+      const s = v.sistolica, d = v.diastolica;
+      if (!s || !d) return null;
+      if (s < 90 || d < 60)              return { txt:"BAJA", color:"#38bdf8" };
+      if (s <= 120 && d <= 80)           return { txt:"NORMAL", color:"#4ade80" };
+      if (s <= 139 || d <= 89)           return { txt:"ELEVADA", color:"#facc15" };
+      return { txt:"ALTA", color:"#f87171" };
+    },
+    formatVal: v => v.sistolica && v.diastolica ? `${v.sistolica}/${v.diastolica} mmHg` : "—",
+  },
+  temperatura: {
+    id: "temperatura",
+    label: "Temperatura",
+    icon: "🌡️",
+    color: "#fb923c",
+    colorRgb: "251,146,60",
+    bg: "linear-gradient(135deg,#fb923c 0%,#ea580c 60%,#c2410c 100%)",
+    shadow: "0 8px 32px rgba(251,146,60,.45)",
+    campos: [
+      { key:"valor", label:"Temperatura corporal", unit:"°C", min:34, max:43, step:0.1, sugeridos:[36.0,36.5,37.0,37.5,38.0,38.5,39.0,40.0] },
+    ],
+    referencia: v => {
+      const t = parseFloat(v.valor);
+      if (!t) return null;
+      if (t < 36.0)           return { txt:"HIPOTERMIA", color:"#38bdf8" };
+      if (t <= 37.2)          return { txt:"NORMAL", color:"#4ade80" };
+      if (t <= 37.9)          return { txt:"FEBRÍCULA", color:"#facc15" };
+      if (t <= 38.9)          return { txt:"FIEBRE", color:"#fb923c" };
+      return { txt:"FIEBRE ALTA", color:"#f43f5e" };
+    },
+    formatVal: v => v.valor ? `${parseFloat(v.valor).toFixed(1)} °C` : "—",
+  },
+  saturacion: {
+    id: "saturacion",
+    label: "Saturación O₂",
+    icon: "🫁",
+    color: "#22d3ee",
+    colorRgb: "34,211,238",
+    bg: "linear-gradient(135deg,#22d3ee 0%,#06b6d4 60%,#0891b2 100%)",
+    shadow: "0 8px 32px rgba(34,211,238,.45)",
+    campos: [
+      { key:"valor", label:"SpO₂", unit:"%", min:70, max:100, step:1, sugeridos:[90,92,94,95,96,97,98,99,100] },
+    ],
+    referencia: v => {
+      const s = parseInt(v.valor);
+      if (!s) return null;
+      if (s >= 95)   return { txt:"NORMAL", color:"#4ade80" };
+      if (s >= 90)   return { txt:"LEVE DESCENSO", color:"#facc15" };
+      if (s >= 85)   return { txt:"MODERADO", color:"#fb923c" };
+      return { txt:"CRÍTICO", color:"#f43f5e" };
+    },
+    formatVal: v => v.valor ? `${v.valor} %` : "—",
+  },
+  frecuencia: {
+    id: "frecuencia",
+    label: "Frec. Cardíaca",
+    icon: "💓",
+    color: "#a78bfa",
+    colorRgb: "167,139,250",
+    bg: "linear-gradient(135deg,#a78bfa 0%,#7c3aed 60%,#6d28d9 100%)",
+    shadow: "0 8px 32px rgba(167,139,250,.45)",
+    campos: [
+      { key:"valor", label:"Pulsaciones por minuto", unit:"lpm", min:30, max:220, step:1, sugeridos:[50,55,60,65,70,75,80,90,100,110] },
+    ],
+    referencia: v => {
+      const f = parseInt(v.valor);
+      if (!f) return null;
+      if (f < 60)          return { txt:"BRADICARDIA", color:"#38bdf8" };
+      if (f <= 100)        return { txt:"NORMAL", color:"#4ade80" };
+      if (f <= 120)        return { txt:"ELEVADA", color:"#facc15" };
+      return { txt:"TAQUICARDIA", color:"#f43f5e" };
+    },
+    formatVal: v => v.valor ? `${v.valor} lpm` : "—",
+  },
+};
+
+const STORAGE_KEY = "vitaleslog_rodrigo_v1";
+const cargar  = () => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch(_){ return []; } };
+const guardar = r => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(r)); } catch(_){} };
+const vibrar  = () => { try { navigator.vibrate && navigator.vibrate([60,30,60]); } catch(_){} };
+
+const fmtLargo = d => d.toLocaleDateString("es-AR",{ day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit" });
+const fmtCorto = d => d.toLocaleTimeString("es-AR",{ hour:"2-digit",minute:"2-digit" });
+const fmtTitulo= d => d.toLocaleDateString("es-AR",{ weekday:"long",day:"numeric",month:"long" });
+
+/* ─── Componente principal ─── */
+function App() {
+  const [registros, setRegistros] = useState(cargar);
+  const [modal, setModal]         = useState(null);   // id del signo o null
+  const [valores, setValores]     = useState({});
+  const [flash, setFlash]         = useState(null);
+  const [tab, setTab]             = useState("registrar");
+  const [filtro, setFiltro]       = useState("todos");
+
+  const abrirModal = id => { setModal(id); setValores({}); };
+  const cerrarModal = () => setModal(null);
+
+  const setVal = (key, val) => setValores(prev => ({ ...prev, [key]: val }));
+
+  const signo = modal ? SIGNOS[modal] : null;
+
+  const camposOk = () => {
+    if (!signo) return false;
+    return signo.campos.every(c => valores[c.key] !== undefined && valores[c.key] !== "");
+  };
+
+  const confirmar = useCallback(() => {
+    if (!camposOk()) return;
+    const ref = signo.referencia(valores);
+    const nuevo = {
+      id: Date.now(),
+      fecha: new Date().toISOString(),
+      tipo: modal,
+      valores: { ...valores },
+      referencia: ref,
+    };
+    const next = [nuevo, ...registros];
+    setRegistros(next);
+    guardar(next);
+    vibrar();
+    setFlash(modal);
+    setTimeout(() => setFlash(null), 1000);
+    setModal(null);
+  }, [modal, signo, valores, registros]);
+
+  const eliminar = id => {
+    const next = registros.filter(r => r.id !== id);
+    setRegistros(next);
+    guardar(next);
+  };
+
+  const exportCSV = () => {
+    const header = "Fecha y Hora,Parámetro,Valores,Interpretación\n";
+    const rows = registros.map(r => {
+      const s = SIGNOS[r.tipo];
+      const vals = s.campos.map(c => `${c.label}: ${r.valores[c.key]} ${c.unit}`).join(" | ");
+      return `"${fmtLargo(new Date(r.fecha))}","${s.label}","${vals}","${r.referencia?.txt || ""}"`;
+    });
+    const a = Object.assign(document.createElement("a"), {
+      href: URL.createObjectURL(new Blob([header + rows.join("\n")], { type:"text/csv;charset=utf-8;" })),
+      download: `vitales-rodrigo-${new Date().toISOString().slice(0,10)}.csv`,
+    });
+    a.click();
+  };
+
+  /* último valor de cada signo */
+  const ultimoDe = tipo => registros.find(r => r.tipo === tipo);
+
+  const registrosFiltrados = filtro === "todos"
+    ? registros
+    : registros.filter(r => r.tipo === filtro);
+
+  /* ─── render ─── */
+  return (
+    <div style={{
+      minHeight:"100vh",
+      background:"linear-gradient(160deg,#0d1117 0%,#161b22 50%,#0d1117 100%)",
+      fontFamily:"Georgia,'Times New Roman',serif",
+      color:"#e6edf3",
+      maxWidth:480, margin:"0 auto",
+      position:"relative", overflowX:"hidden",
+    }}>
+
+      {/* fondo decorativo */}
+      <div style={{
+        position:"fixed", inset:0, pointerEvents:"none", zIndex:0,
+        backgroundImage:`
+          radial-gradient(circle at 15% 85%, rgba(244,63,94,.05)  0%, transparent 45%),
+          radial-gradient(circle at 85% 15%, rgba(34,211,238,.04)  0%, transparent 45%),
+          radial-gradient(circle at 50% 50%, rgba(167,139,250,.03) 0%, transparent 60%)
+        `,
+      }}/>
+
+      {/* flash */}
+      {flash && (() => {
+        const s = SIGNOS[flash];
+        return (
+          <div style={{
+            position:"fixed", inset:0, zIndex:100, pointerEvents:"none",
+            background:`rgba(${s.colorRgb},.15)`,
+            display:"flex", alignItems:"center", justifyContent:"center",
+            animation:"fadeFlash 1s ease forwards",
+          }}>
+            <div style={{ fontSize:90, animation:"pulse .4s ease" }}>{s.icon}</div>
+          </div>
+        );
+      })()}
+
+      <div style={{ position:"relative", zIndex:1, paddingBottom:100 }}>
+
+        {/* ── HEADER ── */}
+        <div style={{ padding:"28px 24px 20px", borderBottom:"1px solid rgba(255,255,255,.07)" }}>
+          <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+            <div style={{
+              width:46, height:46, borderRadius:"50%",
+              background:"linear-gradient(135deg,#f43f5e,#a78bfa)",
+              display:"flex", alignItems:"center", justifyContent:"center",
+              fontSize:22, boxShadow:"0 4px 18px rgba(244,63,94,.35)",
+            }}>❤️</div>
+            <div>
+              <div style={{ fontSize:20, fontWeight:"bold", letterSpacing:"-.5px", color:"#f0f6ff" }}>
+                Vitales Rodrigo
+              </div>
+              <div style={{ fontSize:13, color:"#8b949e", marginTop:1, textTransform:"capitalize" }}>
+                {fmtTitulo(new Date())}
+              </div>
+            </div>
+          </div>
+
+          {/* ── mini-resumen últimas lecturas ── */}
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginTop:18 }}>
+            {Object.values(SIGNOS).map(s => {
+              const ult = ultimoDe(s.id);
+              const ref = ult ? ult.referencia : null;
+              return (
+                <div key={s.id} style={{
+                  background:`rgba(${s.colorRgb},.08)`,
+                  border:`1px solid rgba(${s.colorRgb},.2)`,
+                  borderRadius:14, padding:"10px 14px",
+                }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:6, marginBottom:4 }}>
+                    <span style={{ fontSize:16 }}>{s.icon}</span>
+                    <span style={{ fontSize:11, color:`rgba(${s.colorRgb},1)`, letterSpacing:.8, textTransform:"uppercase" }}>
+                      {s.label}
+                    </span>
+                  </div>
+                  <div style={{ fontSize:15, fontWeight:"bold", color:"#e6edf3" }}>
+                    {ult ? s.formatVal(ult.valores) : <span style={{ color:"#30363d" }}>Sin datos</span>}
+                  </div>
+                  {ref && (
+                    <div style={{ fontSize:11, color:ref.color, marginTop:3, fontWeight:"bold", letterSpacing:.5 }}>
+                      {ref.txt}
+                    </div>
+                  )}
+                  {ult && (
+                    <div style={{ fontSize:11, color:"#484f58", marginTop:2 }}>
+                      {fmtCorto(new Date(ult.fecha))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ── TABS ── */}
+        <div style={{ display:"flex", padding:"14px 24px 0", gap:8 }}>
+          {[["registrar","Registrar"],["historial","Historial"]].map(([id,label]) => (
+            <button key={id} onClick={()=>setTab(id)} style={{
+              flex:1, padding:"10px", borderRadius:10, border:"none", cursor:"pointer",
+              fontSize:14, fontFamily:"inherit", fontWeight:"bold",
+              transition:"all .2s",
+              background: tab===id ? "rgba(255,255,255,.08)" : "transparent",
+              color: tab===id ? "#f0f6ff" : "#484f58",
+              borderBottom: tab===id ? "2px solid #f43f5e" : "2px solid transparent",
+            }}>{label}</button>
+          ))}
+        </div>
+
+        {/* ── PANTALLA REGISTRAR ── */}
+        {tab==="registrar" && (
+          <div style={{ padding:"24px 24px" }}>
+            <div style={{ marginBottom:20, textAlign:"center", color:"#484f58", fontSize:14 }}>
+              Toca un parámetro para registrar
+            </div>
+
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14 }}>
+              {Object.values(SIGNOS).map(s => (
+                <button key={s.id} className="btn-press" onClick={()=>abrirModal(s.id)} style={{
+                  borderRadius:22, border:"none", background:s.bg, cursor:"pointer",
+                  boxShadow: s.shadow + ", inset 0 1px 0 rgba(255,255,255,.2)",
+                  padding:"24px 16px", display:"flex", flexDirection:"column",
+                  alignItems:"center", justifyContent:"center", gap:8,
+                  transition:"transform .1s, box-shadow .2s", fontFamily:"inherit",
+                  minHeight:140,
+                }}>
+                  <span style={{ fontSize:38 }}>{s.icon}</span>
+                  <span style={{
+                    fontSize:13, fontWeight:"bold", color:"white",
+                    letterSpacing:.8, textTransform:"uppercase", textAlign:"center",
+                    textShadow:"0 2px 6px rgba(0,0,0,.4)", lineHeight:1.3,
+                  }}>{s.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ── PANTALLA HISTORIAL ── */}
+        {tab==="historial" && (
+          <div style={{ padding:"20px 24px" }}>
+            {/* filtro */}
+            <div style={{ display:"flex", gap:8, marginBottom:16, flexWrap:"wrap" }}>
+              {[["todos","Todos"], ...Object.values(SIGNOS).map(s=>[s.id,s.icon])].map(([id,label])=>(
+                <button key={id} onClick={()=>setFiltro(id)} style={{
+                  padding:"6px 14px", borderRadius:20, border:"none",
+                  cursor:"pointer", fontSize:13, fontFamily:"inherit",
+                  background: filtro===id ? "rgba(255,255,255,.12)" : "rgba(255,255,255,.04)",
+                  color: filtro===id ? "#f0f6ff" : "#484f58",
+                  fontWeight: filtro===id ? "bold" : "normal",
+                  transition:"all .15s",
+                }}>{label}</button>
+              ))}
+              {registros.length > 0 && (
+                <button onClick={exportCSV} style={{
+                  marginLeft:"auto", padding:"6px 14px", borderRadius:20,
+                  border:"1px solid rgba(244,63,94,.35)",
+                  background:"rgba(244,63,94,.1)", color:"#f87171",
+                  cursor:"pointer", fontSize:13, fontFamily:"inherit",
+                }}>⬇ CSV</button>
+              )}
+            </div>
+
+            {registrosFiltrados.length === 0 ? (
+              <div style={{ textAlign:"center", color:"#30363d", padding:"60px 0", fontSize:16 }}>
+                {registros.length === 0 ? "Aún no hay registros." : "No hay registros de este parámetro."}
+                <br/><span style={{ fontSize:13, marginTop:8, display:"block" }}>Toca los botones para empezar.</span>
+              </div>
+            ) : (
+              <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+                {registrosFiltrados.map(r => {
+                  const s = SIGNOS[r.tipo];
+                  return (
+                    <div key={r.id} style={{
+                      display:"flex", alignItems:"center", gap:12,
+                      padding:"12px 14px", borderRadius:14,
+                      background:"rgba(255,255,255,.03)",
+                      border:`1px solid rgba(${s.colorRgb},.18)`,
+                    }}>
+                      <div style={{
+                        width:42, height:42, borderRadius:"50%",
+                        background:`rgba(${s.colorRgb},.15)`,
+                        display:"flex", alignItems:"center", justifyContent:"center",
+                        fontSize:20, flexShrink:0,
+                      }}>{s.icon}</div>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                          <span style={{ fontWeight:"bold", fontSize:14, color:`rgba(${s.colorRgb},1)` }}>
+                            {s.label}
+                          </span>
+                          {r.referencia && (
+                            <span style={{
+                              fontSize:10, fontWeight:"bold", color:r.referencia.color,
+                              background:`${r.referencia.color}22`, borderRadius:6, padding:"2px 7px",
+                              letterSpacing:.5,
+                            }}>{r.referencia.txt}</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize:16, fontWeight:"bold", color:"#e6edf3", marginTop:2 }}>
+                          {s.formatVal(r.valores)}
+                        </div>
+                        <div style={{ fontSize:12, color:"#484f58", marginTop:2 }}>
+                          {fmtLargo(new Date(r.fecha))}
+                        </div>
+                      </div>
+                      <button onClick={()=>eliminar(r.id)} style={{
+                        background:"none", border:"none", color:"#30363d",
+                        cursor:"pointer", fontSize:20, padding:"4px 6px",
+                        borderRadius:6, lineHeight:1, flexShrink:0,
+                      }}>×</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ── MODAL ── */}
+      {modal && signo && (
+        <div onClick={e=>{ if(e.target===e.currentTarget) cerrarModal(); }} style={{
+          position:"fixed", inset:0, zIndex:50,
+          background:"rgba(0,0,0,.75)", backdropFilter:"blur(5px)",
+          display:"flex", alignItems:"flex-end",
+        }}>
+          <div style={{
+            width:"100%", maxWidth:480, margin:"0 auto",
+            background:"linear-gradient(180deg,#161b22 0%,#0d1117 100%)",
+            borderRadius:"26px 26px 0 0", padding:"28px 24px 52px",
+            animation:"slideUp .3s ease",
+            border:`1px solid rgba(${signo.colorRgb},.25)`,
+            borderBottom:"none",
+          }}>
+            <div style={{
+              width:40, height:4, background:"rgba(255,255,255,.12)",
+              borderRadius:2, margin:"0 auto 22px",
+            }}/>
+
+            {/* título */}
+            <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:24 }}>
+              <div style={{
+                width:48, height:48, borderRadius:"50%",
+                background:signo.bg,
+                display:"flex", alignItems:"center", justifyContent:"center",
+                fontSize:24, boxShadow:signo.shadow,
+              }}>{signo.icon}</div>
+              <div style={{ fontSize:18, fontWeight:"bold", color:`rgba(${signo.colorRgb},1)` }}>
+                {signo.label}
+              </div>
+            </div>
+
+            {/* campos */}
+            {signo.campos.map(campo => (
+              <div key={campo.key} style={{ marginBottom:22 }}>
+                <div style={{ fontSize:12, color:"#8b949e", letterSpacing:1, textTransform:"uppercase", marginBottom:10 }}>
+                  {campo.label} <span style={{ color:"#30363d" }}>({campo.unit})</span>
+                </div>
+
+                {/* chips de valores sugeridos */}
+                <div style={{ display:"flex", flexWrap:"wrap", gap:8, marginBottom:12 }}>
+                  {campo.sugeridos.map(n => {
+                    const active = valores[campo.key] == n;
+                    return (
+                      <button key={n} className="chip" onClick={()=>setVal(campo.key, n)} style={{
+                        padding:"9px 14px", borderRadius:20, border:"none",
+                        cursor:"pointer", fontSize:14, fontFamily:"inherit",
+                        transition:"all .15s",
+                        background: active
+                          ? signo.bg
+                          : "rgba(255,255,255,.06)",
+                        color: active ? "white" : "#8b949e",
+                        boxShadow: active ? signo.shadow.replace("0 8px 32px","0 3px 12px") : "none",
+                        fontWeight: active ? "bold" : "normal",
+                      }}>{n}</button>
+                    );
+                  })}
+                </div>
+
+                {/* input manual */}
+                <div style={{ position:"relative" }}>
+                  <input
+                    type="number"
+                    placeholder={`Otro valor (${campo.min}–${campo.max})`}
+                    min={campo.min} max={campo.max} step={campo.step}
+                    value={
+                      valores[campo.key] !== undefined &&
+                      !campo.sugeridos.includes(Number(valores[campo.key]))
+                        ? valores[campo.key]
+                        : ""
+                    }
+                    onChange={e => setVal(campo.key, e.target.value === "" ? undefined : parseFloat(e.target.value))}
+                    style={{
+                      width:"100%", background:"rgba(255,255,255,.06)",
+                      border:`1px solid rgba(${signo.colorRgb},.2)`,
+                      borderRadius:12, padding:"12px 52px 12px 16px",
+                      fontSize:16, color:"#e6edf3", fontFamily:"inherit", outline:"none",
+                    }}
+                  />
+                  <span style={{
+                    position:"absolute", right:14, top:"50%", transform:"translateY(-50%)",
+                    fontSize:13, color:"#484f58", pointerEvents:"none",
+                  }}>{campo.unit}</span>
+                </div>
+
+                {/* referencia en tiempo real */}
+                {(() => {
+                  if (signo.campos.length === 1) {
+                    const ref = signo.referencia(valores);
+                    if (ref) return (
+                      <div style={{
+                        marginTop:10, fontSize:13, fontWeight:"bold",
+                        color:ref.color, letterSpacing:.5,
+                        background:`${ref.color}18`, borderRadius:8,
+                        padding:"6px 12px", display:"inline-block",
+                      }}>
+                        {ref.txt}
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+              </div>
+            ))}
+
+            {/* referencia presión (ambos campos) */}
+            {signo.id === "presion" && (() => {
+              const ref = signo.referencia(valores);
+              if (!ref) return null;
+              return (
+                <div style={{
+                  marginBottom:18, fontSize:13, fontWeight:"bold",
+                  color:ref.color, background:`${ref.color}18`,
+                  borderRadius:8, padding:"8px 14px", letterSpacing:.5,
+                }}>
+                  Interpretación: {ref.txt}
+                </div>
+              );
+            })()}
+
+            {/* botón guardar */}
+            <button onClick={confirmar} disabled={!camposOk()} style={{
+              width:"100%", padding:"18px", borderRadius:16, border:"none",
+              background: camposOk() ? signo.bg : "rgba(255,255,255,.05)",
+              color: camposOk() ? "white" : "#30363d",
+              fontSize:17, fontWeight:"bold", fontFamily:"inherit",
+              cursor: camposOk() ? "pointer" : "not-allowed",
+              letterSpacing:1, textTransform:"uppercase",
+              boxShadow: camposOk() ? signo.shadow : "none",
+              transition:"all .2s",
+            }}>
+              ✓ GUARDAR REGISTRO
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
